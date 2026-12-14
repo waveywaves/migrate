@@ -1,13 +1,13 @@
 # Route Convex traffic with Envoy
 
-`migrate convex proxy` starts a foreground Envoy process on the machine where you run it. The app connects to Envoy; Envoy connects to one of the two Convex origins. **It does not import data, provision an edge instance, update DNS, or synchronize writes.**
+`m2sh convex proxy` starts a foreground Envoy process on the machine where you run it. The app connects to Envoy; Envoy connects to one of the two Convex origins. **It does not import data, provision an edge instance, update DNS, or synchronize writes.**
 
 ## Start source-only
 
-Build `./migrate` as in the [quickstart](../README.md#quickstart) and put `envoy` on `PATH` (tested with 1.40.2). From the repository root:
+Build `./m2sh` as in the [quickstart](../README.md#quickstart) and put `envoy` on `PATH` (tested with 1.40.2). From the repository root:
 
 ```sh
-./migrate convex proxy --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL"
+./m2sh convex proxy --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL"
 ```
 
 Point a **local test client** at `http://127.0.0.1:8080`. The default is 100% source. `--to localstack` or `--to ministack` selects an existing local Convex backend reachable from the proxy’s network namespace. Stop the process with Ctrl-C.

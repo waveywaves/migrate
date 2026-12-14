@@ -47,7 +47,7 @@ class Bucket(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    binary = Path(__file__).resolve().parents[1] / "migrate"
+    binary = Path(__file__).resolve().parents[1] / "m2sh"
     with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Bucket) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         root = Path(temp)

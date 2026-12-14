@@ -18,7 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
-	"github.com/waveywaves/migrate/internal/export"
+	"github.com/waveywaves/migrate-to-selfhost/internal/export"
 )
 
 func main() {
@@ -32,7 +32,7 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "usage: migrate convex --from SOURCE_URL --to localstack|ministack|SELF_HOSTED_URL [--apply]\n   or: migrate convex --from SOURCE_URL --to TARGET --tenant ID --phase prepare|cutover|status [--apply]\n   or: migrate convex proxy --from SOURCE_URL --to TARGET [--target-percent 5]\n   or: migrate convex [--apply | --verify-only] [--infra infra/aws] snapshot.zip"
+	const usage = "usage: m2sh convex --from SOURCE_URL --to localstack|ministack|SELF_HOSTED_URL [--apply]\n   or: m2sh convex --from SOURCE_URL --to TARGET --tenant ID --phase prepare|cutover|status [--apply]\n   or: m2sh convex proxy --from SOURCE_URL --to TARGET [--target-percent 5]\n   or: m2sh convex [--apply | --verify-only] [--infra infra/aws] snapshot.zip"
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Println(usage)
 		return nil

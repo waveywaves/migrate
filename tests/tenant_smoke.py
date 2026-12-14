@@ -47,7 +47,7 @@ def main():
         cleanup.callback(command,*docker,"rm","-fv",cid)
         state = root/".migrate/localstack"
         state.mkdir(parents=True)
-        config = (ROOT/"cmd/migrate/local-compose.yaml").read_text()
+        config = (ROOT/"cmd/m2sh/local-compose.yaml").read_text()
         for k,v in {"STACK_NAME":tag,"EMULATOR_IMAGE":LS,"API_PORT":str(dst_port),"SITE_PORT":str(site_port)}.items():
             config = config.replace(k,v)
         file = state/"compose.yaml"
@@ -100,7 +100,7 @@ def main():
         def at_dst(fn,**kw): return call(dst,dk,fn,kw)
         def move(phase,ok=True):
             flags=[] if phase=="status" else ["--apply"]
-            p=subprocess.run([ROOT/"migrate","convex","--from",source,"--to","localstack","--tenant","a",
+            p=subprocess.run([ROOT/"m2sh","convex","--from",source,"--to","localstack","--tenant","a",
                               "--phase",phase,*flags],env={**env,"MIGRATE_SOURCE_KEY":sk},cwd=root,
                              text=True,capture_output=True,timeout=90)
             assert (p.returncode==0)==ok,(p.stdout,p.stderr)

@@ -48,7 +48,7 @@ def main():
     parser = argparse.ArgumentParser(description="Test a real source deployment with a named or URL destination.")
     parser.add_argument("--to", choices=["localstack", "ministack"])
     emulator = parser.parse_args().to
-    binary = Path(__file__).resolve().parents[1] / "migrate"
+    binary = Path(__file__).resolve().parents[1] / "m2sh"
     context = command("docker", "context", "show")
     endpoint = command("docker", "context", "inspect", context, "--format", "{{.Endpoints.docker.Host}}")
     if not endpoint.startswith("unix://") or os.getenv("DOCKER_HOST"):

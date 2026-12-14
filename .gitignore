@@ -1,4 +1,5 @@
 /migrate
+/m2sh
 .migrate/
 *.zip
 .terraform/

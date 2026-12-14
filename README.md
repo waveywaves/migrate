@@ -1,17 +1,17 @@
 <div align="center">
-  <h1>migrate</h1>
+  <h1>m2sh</h1>
   <p>Move your data from Convex Cloud to self-hosted Convex.</p>
   <!-- readme-gen:start:badges -->
   <a href="./go.mod"><img alt="Go 1.25 or newer" src="https://img.shields.io/badge/Go-1.25%2B-00ADD8?style=flat-square"></a>
   <!-- readme-gen:end:badges -->
 </div>
 
-`migrate` copies documents and stored files between Convex deployments using a native snapshot. Your app keeps using Convex. The destination is a **Convex backend URL**, not a PostgreSQL connection string.
+`m2sh` copies documents and stored files between Convex deployments using a native snapshot. Your app keeps using Convex. The destination is a **Convex backend URL**, not a PostgreSQL connection string.
 
 <!-- readme-gen:start:architecture -->
 ```mermaid
 flowchart LR
-    cloud["Convex Cloud"] -->|export snapshot| cli["migrate"]
+    cloud["Convex Cloud"] -->|export snapshot| cli["m2sh"]
     cli -->|import snapshot| target["Self-hosted Convex"]
     target --> db[("PostgreSQL")]
     target --> files[("File storage")]
@@ -27,14 +27,14 @@ Use this path for a **whole-deployment copy into empty destination tables**. If 
 You need Git and Go 1.25 or newer. From a terminal:
 
 ```sh
-git clone https://github.com/waveywaves/migrate.git
-cd migrate
-go build -o migrate ./cmd/migrate
+git clone https://github.com/waveywaves/migrate-to-selfhost.git
+cd migrate-to-selfhost
+go build -o m2sh ./cmd/m2sh
 
 # Replace these examples with your deployment origins.
 export SOURCE_CONVEX_URL=https://example.convex.cloud
 export TARGET_CONVEX_URL=https://convex.example.com
-./migrate convex --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL"
+./m2sh convex --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL"
 ```
 
 Without `--apply`, the command prints `plan only` and makes **no connections**. It checks the URL arguments, not your credentials or the destination’s readiness.
@@ -50,12 +50,12 @@ Without `--apply`, the command prints `plan only` and makes **no connections**. 
 | `MIGRATE_SOURCE_KEY` | Deployment key for the specific Convex Cloud source, not a project-wide or preview-creation key |
 | `MIGRATE_TARGET_KEY` | Admin key for the self-hosted Convex destination |
 
-On AWS, Convex runs on EC2 and connects to RDS PostgreSQL. Provision those first: `migrate` does not create EC2 or RDS instances.
+On AWS, Convex runs on EC2 and connects to RDS PostgreSQL. Provision those first: `m2sh` does not create EC2 or RDS instances.
 
 ### 3. Copy and verify
 
 ```sh
-./migrate convex --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL" --apply
+./m2sh convex --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL" --apply
 ```
 
 The CLI exports a fresh snapshot, including file storage, then imports it without appending to or replacing nonempty tables. On success it prints:

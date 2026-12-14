@@ -18,7 +18,7 @@ case $(docker info --format '{{.Architecture}}') in
   x86_64|amd64) arch=amd64 ;;
   *) echo "Unsupported Docker architecture" >&2; exit 1 ;;
 esac
-CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -o "$FIXTURE/migrate" ../../cmd/migrate
+CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -o "$FIXTURE/m2sh" ../../cmd/m2sh
 mkdir -m 700 "$FIXTURE/control"
 (
   cd "$FIXTURE"

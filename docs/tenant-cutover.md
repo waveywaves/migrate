@@ -20,9 +20,9 @@ If [Envoy](envoy.md) fronts the deployments, set `TENANT_SOURCE_ENTRYPOINT` and 
 From the repository root, use an already-running destination with the adapter installed. For a self-hosted URL, set `MIGRATE_SOURCE_KEY` and `MIGRATE_TARGET_KEY` as in the [quickstart](../README.md#quickstart). A named local destination reads its existing `.migrate/<destination>/` Compose project and needs only the source key. Put `convex` on `PATH` for the import.
 
 ```sh
-./migrate convex --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL" --tenant agency-a --phase prepare --apply
-./migrate convex --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL" --tenant agency-a --phase cutover --apply
-./migrate convex --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL" --tenant agency-a --phase status
+./m2sh convex --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL" --tenant agency-a --phase prepare --apply
+./m2sh convex --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL" --tenant agency-a --phase cutover --apply
+./m2sh convex --from "$SOURCE_CONVEX_URL" --to "$TARGET_CONVEX_URL" --tenant agency-a --phase status
 ```
 
 | Phase | What happens | Who may write? |
@@ -44,4 +44,4 @@ Omit `--apply` from `prepare` or `cutover` for an offline plan. `status` is a li
 
 Do not clear the fence, replace an entire table, or point clients back to a source missing writes that the target accepted.
 
-**Test it without hosted accounts:** build `./migrate`, then run `python3 tests/tenant_smoke.py` from the repository root with local Docker, Node.js, and npm. The test uses two synthetic tenants and a disposable LocalStack project on temporary ports.
+**Test it without hosted accounts:** build `./m2sh`, then run `python3 tests/tenant_smoke.py` from the repository root with local Docker, Node.js, and npm. The test uses two synthetic tenants and a disposable LocalStack project on temporary ports.

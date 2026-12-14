@@ -1,4 +1,4 @@
-module github.com/waveywaves/migrate
+module github.com/waveywaves/migrate-to-selfhost
 
 go 1.25
 
