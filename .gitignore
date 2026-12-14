@@ -1,0 +1,6 @@
+/migrate
+*.zip
+.terraform/
+*.tfstate*
+*.tfplan
+/coverage.out
