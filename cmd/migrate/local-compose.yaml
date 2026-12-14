@@ -1,0 +1,58 @@
+name: STACK_NAME
+services:
+  aws:
+    image: EMULATOR_IMAGE
+    environment:
+      SERVICES: s3
+      DISABLE_EVENTS: "1"
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+    healthcheck:
+      test: ["CMD", "aws", "--endpoint-url=http://127.0.0.1:4566", "s3api", "list-buckets"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+  pg:
+    image: postgres@sha256:a902560563d3a5661228585f53474c5065e7f273b21ffd77e555a8b5682c5690
+    environment:
+      POSTGRES_DB: convex_self_hosted
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  backend:
+    image: ghcr.io/convex/convex-backend@sha256:2b4141b902e6557e4f238f0dd40d2cd5ab77f5094995d4d0339570a186549bf4
+    volumes:
+      - backend:/convex/data
+    ports:
+      - "127.0.0.1:API_PORT:3210"
+      - "127.0.0.1:SITE_PORT:3211"
+    environment:
+      CONVEX_CLOUD_ORIGIN: http://127.0.0.1:API_PORT
+      CONVEX_SITE_ORIGIN: http://127.0.0.1:SITE_PORT
+      POSTGRES_URL: postgresql://postgres:${PG_PASSWORD:?}@pg:5432
+      DO_NOT_REQUIRE_SSL: "1"
+      DISABLE_BEACON: "1"
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: us-east-1
+      AWS_S3_FORCE_PATH_STYLE: "true"
+      S3_ENDPOINT_URL: http://aws:4566
+      S3_STORAGE_EXPORTS_BUCKET: migrate-exports
+      S3_STORAGE_SNAPSHOT_IMPORTS_BUCKET: migrate-imports
+      S3_STORAGE_MODULES_BUCKET: migrate-modules
+      S3_STORAGE_FILES_BUCKET: migrate-files
+      S3_STORAGE_SEARCH_BUCKET: migrate-search
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3210/version"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+volumes:
+  postgres:
+  backend:

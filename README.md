@@ -1,6 +1,12 @@
 # migrate
 
-`migrate convex` transfers a snapshot from a **running Convex deployment** to an **existing self-hosted Convex backend**. The intended AWS layout is **Convex Cloud → Convex on EC2 → RDS for PostgreSQL**. Import goes through Convex, not SQL: the backend owns the PostgreSQL tables. A separate file-only S3 mode is available. Neither mode routes traffic.
+`migrate convex` copies a snapshot from the Convex deployment you specify to a local destination (`localstack` or `ministack`) or an existing self-hosted Convex URL. For example:
+
+```sh
+./migrate convex --from https://YOUR-DEPLOYMENT.convex.cloud --to localstack --apply
+```
+
+The intended AWS layout is **Convex Cloud → Convex on EC2 → RDS for PostgreSQL**. Import goes through Convex, not SQL: the backend owns the PostgreSQL tables. A separate file-only S3 mode is available. Neither mode routes traffic.
 
 ### Database migration
 
@@ -16,6 +22,23 @@ The first command checks the origins offline. `--apply` exports a fresh native Z
 Before importing, provision the EC2 runtime and RDS database, point the backend's `POSTGRES_URL` at RDS, and deploy the same application code, schema and auth configuration to the destination. Use TLS and private networking for RDS. Convex may also need durable file/module storage on the host or in object storage; RDS alone isn't the whole backend. The current CLI does **not** provision EC2/RDS, check the backing database remotely, deploy functions, copy secrets, drain pending jobs, or replicate writes made after the snapshot. The `infra/aws` module below provisions S3 **only**.
 
 **Local database proof:** with local Docker, Node/npm and a built `./migrate`, run `python3 tests/convex_postgres_smoke.py`. It starts two real Convex backends and a PostgreSQL database, deploys the same synthetic app to both, creates a row through a source mutation, and runs the actual migration CLI. It checks the original ID and creation time, writes a unique value at the destination, finds that value directly in the PostgreSQL data, and reads it through Convex again after restarting the backend. It also checks the source is unchanged and a conflicting reimport fails. No AWS or hosted Convex credentials are needed.
+
+### Copy your Convex deployment to LocalStack or MiniStack
+
+```sh
+./migrate convex --from https://YOUR-DEPLOYMENT.convex.cloud --to localstack         # offline plan
+./migrate convex --from https://YOUR-DEPLOYMENT.convex.cloud --to localstack --apply
+# Or choose a different local destination:
+./migrate convex --from https://YOUR-DEPLOYMENT.convex.cloud --to ministack --apply
+```
+
+`--from` is the deployment you actually want to export, **not a fixture**. For `--apply`, put `convex` on `PATH`, set **only `MIGRATE_SOURCE_KEY`** for that deployment, and use local Docker with Compose v2. The source key is used only for export. No AWS account or `MIGRATE_TARGET_KEY` is needed. An export may contain sensitive customer files: run this only on a machine authorized to keep a copy.
+
+After a successful source export, the CLI starts or reuses a local stack: real self-hosted Convex, PostgreSQL for documents, and the chosen emulator for S3 file/module storage. It obtains the target key locally and imports without replacing nonempty tables. **The stack stays up after the command exits**, including on an import failure. LocalStack's Convex API is `http://127.0.0.1:13210`; MiniStack's is `http://127.0.0.1:23210`. The emulator and PostgreSQL ports are not published. This does not provision EC2 or RDS.
+
+Configuration and local secrets live under `.migrate/<destination>/` in the directory where you ran the command. Keep this directory private and run repeat commands there. The snapshot contains data, not application code. To use your app with the local data, deploy the matching Convex functions/schema separately, explicitly selecting the local URL and its admin key. To obtain the latter privately, use `docker compose -f .migrate/localstack/compose.yaml exec -T backend ./generate_admin_key.sh` (substitute `ministack` as needed); don't paste it into logs or commit it.
+
+To inspect the stack, run `docker compose -f .migrate/localstack/compose.yaml ps`. When you are finished and **want to discard the local copy**, `docker compose -f .migrate/localstack/compose.yaml down -v` removes its containers and volumes. The original source is unaffected. Treat emulator storage as test data, not a backup: don't count on its blobs surviving destruction or recreation of the emulator. For an isolated regression run, `python3 tests/convex_postgres_smoke.py --to localstack` (or `--to ministack`) creates a real source with synthetic data, exercises the same CLI, checks the result, then removes its test stacks.
 
 ### Optional: file-only migration to S3
 

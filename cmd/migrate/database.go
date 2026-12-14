@@ -33,7 +33,12 @@ func migrateDatabase(source, target string, apply bool) error {
 	if err != nil {
 		return fmt.Errorf("--from: %w", err)
 	}
-	to, err := deploymentOrigin(target)
+	local, named := localTargets[target]
+	to := target
+	if named {
+		to = fmt.Sprintf("http://127.0.0.1:%d", local.port)
+	}
+	to, err = deploymentOrigin(to)
 	if err != nil {
 		return fmt.Errorf("--to: %w", err)
 	}
@@ -44,14 +49,20 @@ func migrateDatabase(source, target string, apply bool) error {
 	if strings.HasSuffix(strings.TrimSuffix(targetURL.Hostname(), "."), ".convex.cloud") {
 		return errors.New("destination must be self-hosted, not a Convex Cloud deployment")
 	}
-	fmt.Printf("Convex snapshot: %s -> %s (existing self-hosted backend)\n", from, to)
+	fmt.Printf("Convex snapshot: %s -> %s\n", from, target)
+	if named {
+		fmt.Printf("local destination: Convex at %s, PostgreSQL, %s S3\n", to, target)
+	}
 	if !apply {
 		fmt.Println("plan only: no connections made; --apply exports then imports into empty tables")
 		return nil
 	}
 	srcKey, dstKey := os.Getenv("MIGRATE_SOURCE_KEY"), os.Getenv("MIGRATE_TARGET_KEY")
-	if srcKey == "" || dstKey == "" {
-		return errors.New("set MIGRATE_SOURCE_KEY and MIGRATE_TARGET_KEY for these deployments")
+	if srcKey == "" {
+		return errors.New("set MIGRATE_SOURCE_KEY for --from")
+	}
+	if !named && dstKey == "" {
+		return errors.New("set MIGRATE_TARGET_KEY for the existing self-hosted destination")
 	}
 	bin, err := exec.LookPath("convex")
 	if err != nil {
@@ -85,6 +96,16 @@ func migrateDatabase(source, target string, apply bool) error {
 	fmt.Println("exporting source snapshot")
 	if err := runCLI(from, srcKey, "export", "--include-file-storage", "--path", "snapshot.zip"); err != nil {
 		return fmt.Errorf("source export failed; destination not touched: %w", err)
+	}
+	if named {
+		dstKey, err = startLocal(ctx, target, local)
+		if err != nil {
+			return fmt.Errorf("prepare %s destination: %w", target, err)
+		}
+		// A local deployment may be addressed by another loopback alias.
+		if srcKey == dstKey {
+			return errors.New("refusing to import with the same source and destination key")
+		}
 	}
 	fmt.Println("importing snapshot (no append or replace)")
 	if err := runCLI(to, dstKey, "import", "snapshot.zip"); err != nil {
