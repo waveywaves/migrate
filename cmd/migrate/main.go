@@ -32,7 +32,7 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "usage: migrate convex --from SOURCE_URL --to localstack|ministack|SELF_HOSTED_URL [--apply]\n   or: migrate convex [--apply | --verify-only] [--infra infra/aws] snapshot.zip"
+	const usage = "usage: migrate convex --from SOURCE_URL --to localstack|ministack|SELF_HOSTED_URL [--apply]\n   or: migrate convex --from SOURCE_URL --to TARGET --tenant ID --phase prepare|cutover|status [--apply]\n   or: migrate convex proxy --from SOURCE_URL --to TARGET [--target-percent 5]\n   or: migrate convex [--apply | --verify-only] [--infra infra/aws] snapshot.zip"
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Println(usage)
 		return nil
@@ -40,15 +40,32 @@ func run(args []string) error {
 	if len(args) == 0 || args[0] != "convex" {
 		return errors.New(usage)
 	}
+	if len(args) > 1 && args[1] == "proxy" {
+		return runProxy(args[2:])
+	}
 	fs := flag.NewFlagSet("convex", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, usage); fs.PrintDefaults() }
 	apply := fs.Bool("apply", false, "execute the selected migration")
 	from := fs.String("from", "", "source Convex deployment origin")
 	to := fs.String("to", "", "localstack, ministack, or an existing self-hosted Convex origin")
+	tenant := fs.String("tenant", "", "move only this tenant using the installed tenantMove adapter")
+	phase := fs.String("phase", "", "tenant operation: prepare, cutover, or status")
 	verify := fs.Bool("verify-only", false, "check destination without writing")
 	infra := fs.String("infra", "infra/aws", "trusted OpenTofu working directory and state")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
+	}
+	tenantMode := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "tenant" || f.Name == "phase" {
+			tenantMode = true
+		}
+	})
+	if tenantMode {
+		if fs.NArg() != 0 || *verify || *infra != "infra/aws" {
+			return errors.New("tenant mode needs --from, --to, --tenant and --phase")
+		}
+		return tenantMove(*from, *to, *tenant, *phase, *apply)
 	}
 	if *from != "" || *to != "" {
 		if fs.NArg() != 0 || *verify || *infra != "infra/aws" {

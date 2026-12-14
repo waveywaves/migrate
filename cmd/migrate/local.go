@@ -29,9 +29,9 @@ var localTargets = map[string]localTarget{
 	"ministack":  {"ministackorg/ministack@sha256:6399e034469c01f0fe18149a79f0de2129dc1b2a40f59d42462ae2b85b2416f0", 23210},
 }
 
-func startLocal(ctx context.Context, name string, spec localTarget) (string, error) {
+func localDocker(ctx context.Context) (func(...string) *exec.Cmd, error) {
 	if os.Getenv("DOCKER_HOST") != "" {
-		return "", errors.New("unset DOCKER_HOST and select a local Unix-socket Docker context")
+		return nil, errors.New("unset DOCKER_HOST and select a local Unix-socket Docker context")
 	}
 	docker := func(args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "docker", args...)
@@ -46,12 +46,20 @@ func startLocal(ctx context.Context, name string, spec localTarget) (string, err
 	}
 	current, err := docker("context", "show").Output()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	dc := strings.TrimSpace(string(current))
 	host, err := docker("context", "inspect", dc, "--format", "{{.Endpoints.docker.Host}}").Output()
 	if err != nil || !bytes.HasPrefix(host, []byte("unix://")) {
-		return "", errors.New("named destinations require a local Unix-socket Docker context")
+		return nil, errors.New("named destinations require a local Unix-socket Docker context")
+	}
+	return func(args ...string) *exec.Cmd { return docker(append([]string{"--context", dc}, args...)...) }, nil
+}
+
+func startLocal(ctx context.Context, name string, spec localTarget) (string, error) {
+	docker, err := localDocker(ctx)
+	if err != nil {
+		return "", err
 	}
 	dir, err := filepath.Abs(filepath.Join(".migrate", name))
 	if err != nil {
@@ -76,7 +84,7 @@ func startLocal(ctx context.Context, name string, spec localTarget) (string, err
 		return "", err
 	}
 	compose := func(args ...string) *exec.Cmd {
-		return docker(append([]string{"--context", dc, "compose", "--env-file", envFile, "-p", project, "-f", file}, args...)...)
+		return docker(append([]string{"compose", "--env-file", envFile, "-p", project, "-f", file}, args...)...)
 	}
 	fmt.Printf("Local stack configuration: %s (kept after import)\n", file)
 	if err := compose("up", "-d", "--no-recreate", "--wait", "--wait-timeout", "120", "aws", "pg").Run(); err != nil {
@@ -93,6 +101,29 @@ aws --endpoint-url=http://127.0.0.1:4566 s3api create-bucket --bucket "$b" >/dev
 	}
 	key, err := compose("exec", "-T", "backend", "./generate_admin_key.sh").Output()
 	return strings.TrimSpace(string(key)), err
+}
+
+func runningTenantTarget(ctx context.Context, name string) (string, string, error) {
+	docker, err := localDocker(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	file := filepath.Join(".migrate", name, "compose.yaml")
+	// Inspect the existing stack only; never up, recreate or install app code.
+	compose := func(args ...string) (string, error) {
+		out, err := docker(append([]string{"compose", "-f", file}, args...)...).Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	addr, err := compose("port", "backend", "3210")
+	if err != nil || !strings.HasPrefix(addr, "127.0.0.1:") {
+		return "", "", errors.New("tenant mode needs a running local destination with its adapter installed")
+	}
+	to, err := deploymentOrigin("http://" + addr)
+	if err != nil {
+		return "", "", err
+	}
+	key, err := compose("exec", "-T", "backend", "./generate_admin_key.sh")
+	return to, key, err
 }
 
 func installConfig(path, content string, compare bool) error {

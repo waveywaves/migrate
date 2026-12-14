@@ -1,0 +1,16 @@
+services:
+  envoy:
+    image: envoyproxy/envoy@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+    network_mode: none
+    extra_hosts: ["target.test:127.0.0.1"]
+    entrypoint: ["/fixture/migrate"]
+    command: ["convex", "proxy", "--from", "http://127.0.0.1:19001", "--to", "https://target.test:19002",
+              "--listen", "127.0.0.1:10000", "--target-percent", "5", "--ca-bundle", "/fixture/ca.crt",
+              "--tls-cert", "/fixture/good.crt", "--tls-key", "/fixture/good.key", "--admin-socket", "/control/admin.sock"]
+    volumes: ["${FIXTURE:?use smoke.sh}:/fixture:ro", "${FIXTURE}/control:/control"]
+  probe:
+    image: oven/bun@sha256:32f1fcccb1523960b254c4f80973bee1a910d60be000a45c20c9129a1efcffee
+    network_mode: service:envoy
+    command: ["bun", "/probe.mjs"]
+    environment: {NODE_EXTRA_CA_CERTS: /fixture/ca.crt}
+    volumes: ["./probe.mjs:/probe.mjs:ro", "${FIXTURE:?use smoke.sh}:/fixture:ro", "${FIXTURE}/control:/control"]

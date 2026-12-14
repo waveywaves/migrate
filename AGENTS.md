@@ -5,3 +5,4 @@
 - Run `go test -race ./...`, `go vet ./...`, and `tofu -chdir=infra/aws fmt -check`.
 - Do not commit exports, state, or credentials. Never run a live apply as a test.
 - For the database path, use `tests/convex_postgres_smoke.py` with a built `./migrate` and local Docker; no hosted accounts are needed.
+- Tenant handoff is opt-in. Never fall back from a tenant request to a whole-deployment snapshot or random proxy weights. Test with `python3 tests/tenant_smoke.py`, which leaves any existing Wiza/LocalStack stack alone.
