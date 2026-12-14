@@ -32,7 +32,7 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "usage: migrate convex [--apply | --verify-only] [--infra infra/aws] snapshot.zip"
+	const usage = "usage: migrate convex --from SOURCE_URL --to SELF_HOSTED_URL [--apply]\n   or: migrate convex [--apply | --verify-only] [--infra infra/aws] snapshot.zip"
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Println(usage)
 		return nil
@@ -42,11 +42,19 @@ func run(args []string) error {
 	}
 	fs := flag.NewFlagSet("convex", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, usage); fs.PrintDefaults() }
-	apply := fs.Bool("apply", false, "provision the private bucket and copy files")
+	apply := fs.Bool("apply", false, "execute the selected migration")
+	from := fs.String("from", "", "source Convex deployment origin")
+	to := fs.String("to", "", "destination self-hosted Convex origin (EC2 backend, not a SQL URL)")
 	verify := fs.Bool("verify-only", false, "check destination without writing")
 	infra := fs.String("infra", "infra/aws", "trusted OpenTofu working directory and state")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
+	}
+	if *from != "" || *to != "" {
+		if fs.NArg() != 0 || *verify || *infra != "infra/aws" {
+			return errors.New(usage)
+		}
+		return migrateDatabase(*from, *to, *apply)
 	}
 	if fs.NArg() != 1 || (*apply && *verify) {
 		return errors.New(usage)
