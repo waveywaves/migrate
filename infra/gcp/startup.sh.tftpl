@@ -1,0 +1,109 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get -o Acquire::Retries=5 update
+apt-get -o Acquire::Retries=5 install -y docker.io curl jq
+systemctl start docker
+
+disk=/dev/disk/by-id/google-convex-data
+data=/srv/convex
+udevadm settle
+test -b "$disk"
+mkdir -p "$data"
+if ! mountpoint -q "$data"; then
+  # Only initialize a blank raw disk. Never force-format a damaged filesystem.
+  if ! blkid -p "$disk" >/dev/null; then
+    cmp -n 4194304 "$disk" /dev/zero
+    mkfs.ext4 -L convex "$disk"
+  fi
+  mount -t ext4 "$disk" "$data"
+fi
+test "$(findmnt -n -o SOURCE --target "$data")" = "$(readlink -f "$disk")"
+chmod 700 "$data"
+mkdir -p "$data/backend"
+
+# on-failure (not always): startup mounts the disk before any container on reboot.
+for name in caddy backend sql-proxy; do
+  if docker inspect "$name" >/dev/null 2>&1; then
+    docker stop "$name"
+    docker rm "$name"
+  fi
+done
+if ! docker network inspect convex >/dev/null 2>&1; then
+  docker network create --subnet 172.29.42.0/24 -o com.docker.network.bridge.name=br-convex convex
+fi
+# Only the proxy needs the VM's metadata credentials.
+deny=(-i br-convex ! -s 172.29.42.2 -d 169.254.169.254 -j REJECT)
+iptables -C DOCKER-USER "$${deny[@]}" 2>/dev/null || iptables -I DOCKER-USER "$${deny[@]}"
+docker run -d --name sql-proxy --network convex --ip 172.29.42.2 \
+  --restart on-failure gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.20.0 \
+  --auto-iam-authn --address 0.0.0.0 --port 5432 '${connection}'
+
+# Verify IAM login and real Convex DDL through the proxy before exposing ports.
+# The pinned backend creates tables in public, not a new schema.
+pg=postgres@sha256:a902560563d3a5661228585f53474c5065e7f273b21ffd77e555a8b5682c5690
+docker run --rm --network convex -e PGCONNECT_TIMEOUT=5 \
+  -e DB_URL='postgresql://${username}@sql-proxy:5432/convex_self_hosted?sslmode=disable' \
+  "$pg" bash -ec '
+    for attempt in {1..60}; do
+      if psql -Xwq -d "$DB_URL" -c "SELECT 1" >/dev/null 2>&1; then break; fi
+      sleep 3
+    done
+    psql -Xwq -d "$DB_URL" -v ON_ERROR_STOP=1 -c "BEGIN;
+      CREATE TABLE public.m2sh_probe_$$ (id integer PRIMARY KEY);
+      SELECT * FROM public.m2sh_probe_$$ LIMIT 0;
+      ROLLBACK;"
+  '
+
+%{ if private ~}
+ports=(-p 3210:3210 -p 3211:3211)
+%{ else ~}
+ports=()
+%{ endif ~}
+# The only plaintext PostgreSQL hop is inside this VM's Docker network.
+docker run -d --name backend --network convex "$${ports[@]}" \
+  --restart on-failure --log-driver none \
+  --mount "type=bind,src=$data/backend,dst=/convex/data" \
+  -e POSTGRES_URL='postgresql://${username}@sql-proxy:5432' \
+  -e DO_NOT_REQUIRE_SSL=1 -e DISABLE_BEACON=1 \
+  -e CONVEX_CLOUD_ORIGIN='${cloud_url}' -e CONVEX_SITE_ORIGIN='${site_url}' \
+  ghcr.io/convex/convex-backend@sha256:2b4141b902e6557e4f238f0dd40d2cd5ab77f5094995d4d0339570a186549bf4
+
+for attempt in {1..120}; do
+  if docker exec backend curl -fs -o /dev/null http://127.0.0.1:3210/version; then
+    break
+  fi
+  sleep 3
+done
+docker exec backend curl -fs -o /dev/null http://127.0.0.1:3210/version
+
+# Keep both credentials out of argv, serial output, container logs and IaC.
+if ! test -f "$data/admin-published"; then
+  token=$(curl -fsS -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token |
+    jq -er .access_token)
+  admin=$(docker exec backend ./generate_admin_key.sh 2>/dev/null)
+  test -n "$admin"
+  printf '%s' "$admin" | jq -Rs '{payload:{data:@base64}}' |
+    curl -fsS --retry 5 --retry-all-errors -o /dev/null \
+      -H @<(printf 'Authorization: Bearer %s\n' "$token") \
+      -H 'Content-Type: application/json' --data-binary @- \
+      'https://secretmanager.googleapis.com/v1/${secret}:addVersion'
+  unset admin token
+  touch "$data/admin-published"
+fi
+%{ if !private ~}
+
+mkdir -p "$data/caddy"
+tee /etc/Caddyfile >/dev/null <<'CADDY'
+${cloud_url} {
+  reverse_proxy backend:3210
+}
+${site_url} {
+  reverse_proxy backend:3211
+}
+CADDY
+docker run -d --name caddy --network convex --restart on-failure \
+  -p 80:80 -p 443:443 -v /etc/Caddyfile:/etc/caddy/Caddyfile:ro \
+  -v "$data/caddy:/data" caddy:2.10.2-alpine
+%{ endif ~}

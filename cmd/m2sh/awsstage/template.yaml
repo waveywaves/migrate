@@ -1,0 +1,442 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: One self-hosted Convex stage (m2sh-STAGE). Replacement incurs downtime.
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Public NLB subnets, one per AZ including AvailabilityZone.
+  PrivateSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: At least two AZs. First subnet hosts EC2 and needs outbound HTTPS via NAT.
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: AZ of first private subnet. Immutable for the lifetime of this stage.
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+    Description: Public authoritative zone for both names, in this account.
+  CloudDomain:
+    Type: String
+    MaxLength: 64
+    AllowedPattern: '([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}'
+  SiteDomain:
+    Type: String
+    MaxLength: 64
+    AllowedPattern: '([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}'
+Rules:
+  DistinctOrigins:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref CloudDomain, !Ref SiteDomain]]
+        AssertDescription: CloudDomain and SiteDomain must differ.
+
+Resources:
+  EdgeSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: TLS only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+  HostSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Only the NLB can reach Envoy
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 8080, ToPort: 8080, SourceSecurityGroupId: !Ref EdgeSG}
+  DatabaseSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Only the runtime can reach Postgres
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref HostSG}
+  DatabaseSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private Postgres
+      SubnetIds: !Ref PrivateSubnetIds
+  DatabasePassword:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      GenerateSecretString: {PasswordLength: 48, ExcludePunctuation: true}
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      DBInstanceClass: db.t4g.medium
+      DBName: convex_self_hosted
+      MasterUsername: convex
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${DatabasePassword}:SecretString}}'
+      DBSubnetGroupName: !Ref DatabaseSubnets
+      VPCSecurityGroups: [!Ref DatabaseSG]
+      PubliclyAccessible: false
+      StorageEncrypted: true
+      StorageType: gp3
+      AllocatedStorage: '30'
+      BackupRetentionPeriod: 7
+
+  Exports:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+  Imports:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+  Modules:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+  Files:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+  Search:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+
+  # Independent of host and disk. The pinned image expects 32 bytes as hex.
+  InstanceSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludeUppercase: true
+        ExcludePunctuation: true
+        ExcludeCharacters: ghijklmnopqrstuvwxyz
+  AdminKey:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Raw Convex admin key populated by the fenced runtime
+  Revision:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/m2sh/${AWS::StackName}/revision'
+      Type: String
+      Value: undeployed
+  # gp3 is single-attach. Never force-detach or replace while the old host lives.
+  Fence:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AvailabilityZone: !Ref AvailabilityZone
+      Encrypted: true
+      Size: 8
+      VolumeType: gp3
+  RuntimeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: stage
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ec2:AttachVolume
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/${Fence}'
+              - Effect: Allow
+                Action: ec2:AttachVolume
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
+                Condition:
+                  StringEquals:
+                    ec2:ResourceTag/m2sh: !Ref AWS::StackId
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: [!Ref InstanceSecret, !Ref DatabasePassword]
+              - Effect: Allow
+                Action: [secretsmanager:DescribeSecret, secretsmanager:PutSecretValue]
+                Resource: !Ref AdminKey
+              - Effect: Allow
+                Action: cloudformation:SignalResource
+                Resource: !Ref AWS::StackId
+              - Effect: Allow
+                Action: [s3:ListBucket, s3:GetBucketLocation, s3:ListBucketMultipartUploads]
+                Resource: [!GetAtt Exports.Arn, !GetAtt Imports.Arn, !GetAtt Modules.Arn, !GetAtt Files.Arn, !GetAtt Search.Arn]
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload, s3:ListMultipartUploadParts]
+                Resource:
+                  - !Sub '${Exports.Arn}/*'
+                  - !Sub '${Imports.Arn}/*'
+                  - !Sub '${Modules.Arn}/*'
+                  - !Sub '${Files.Arn}/*'
+                  - !Sub '${Search.Arn}/*'
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref RuntimeRole]
+
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref CloudDomain
+      SubjectAlternativeNames: [!Ref SiteDomain]
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - {DomainName: !Ref CloudDomain, HostedZoneId: !Ref HostedZoneId}
+        - {DomainName: !Ref SiteDomain, HostedZoneId: !Ref HostedZoneId}
+  Edge:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Scheme: internet-facing
+      Type: network
+      Subnets: !Ref PublicSubnetIds
+      SecurityGroups: [!Ref EdgeSG]
+      LoadBalancerAttributes:
+        - {Key: load_balancing.cross_zone.enabled, Value: 'true'}
+  Targets:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      Protocol: TCP
+      Port: 8080
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /version
+      TargetGroupAttributes:
+        - {Key: deregistration_delay.timeout_seconds, Value: '30'}
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Edge
+      Protocol: TLS
+      Port: 443
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates: [{CertificateArn: !Ref Certificate}]
+      DefaultActions: [{Type: forward, TargetGroupArn: !Ref Targets}]
+  Origins:
+    Type: AWS::Route53::RecordSetGroup
+    DependsOn: Listener
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      RecordSets:
+        - Name: !Ref CloudDomain
+          Type: A
+          AliasTarget: {DNSName: !GetAtt Edge.DNSName, HostedZoneId: !GetAtt Edge.CanonicalHostedZoneID}
+        - Name: !Ref SiteDomain
+          Type: A
+          AliasTarget: {DNSName: !GetAtt Edge.DNSName, HostedZoneId: !GetAtt Edge.CanonicalHostedZoneID}
+
+  Launch:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64}}'
+        InstanceType: t4g.large
+        IamInstanceProfile: {Arn: !GetAtt Profile.Arn}
+        MetadataOptions: {HttpTokens: required, HttpPutResponseHopLimit: 1}
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: false
+            Groups: [!Ref HostSG]
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: {Encrypted: true, VolumeSize: 40, VolumeType: gp3, DeleteOnTermination: true}
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euo pipefail
+            export AWS_DEFAULT_REGION=${AWS::Region}
+            dnf install -y docker
+            systemctl enable --now docker
+            curl -fsS --retry 5 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /etc/rds.pem
+            cat >/etc/envoy.yaml <<'ENVOY'
+            static_resources:
+              listeners:
+              - name: ingress
+                address: {socket_address: {address: 0.0.0.0, port_value: 8080}}
+                filter_chains:
+                - filters:
+                  - name: envoy.filters.network.http_connection_manager
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                      stat_prefix: ingress
+                      use_remote_address: true
+                      scheme_header_transformation: {scheme_to_overwrite: https}
+                      strip_any_host_port: true
+                      upgrade_configs: [{upgrade_type: websocket}]
+                      route_config:
+                        name: origins
+                        virtual_hosts:
+                        - name: cloud
+                          domains: ['${CloudDomain}']
+                          routes:
+                          - match: {prefix: /}
+                            route: {cluster: cloud, timeout: 0s}
+                        - name: site
+                          domains: ['${SiteDomain}']
+                          routes:
+                          - match: {prefix: /}
+                            route: {cluster: site, timeout: 0s}
+                        - name: nlb-health
+                          domains: ['*']
+                          routes:
+                          - match: {path: /version}
+                            route: {cluster: cloud}
+                      http_filters:
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+              clusters:
+              - name: cloud
+                connect_timeout: 5s
+                type: STATIC
+                load_assignment:
+                  cluster_name: cloud
+                  endpoints:
+                  - lb_endpoints:
+                    - endpoint:
+                        address: {socket_address: {address: 127.0.0.1, port_value: 3210}}
+              - name: site
+                connect_timeout: 5s
+                type: STATIC
+                load_assignment:
+                  cluster_name: site
+                  endpoints:
+                  - lb_endpoints:
+                    - endpoint:
+                        address: {socket_address: {address: 127.0.0.1, port_value: 3211}}
+            ENVOY
+
+            cat >/usr/local/sbin/run-convex <<'RUN'
+            #!/bin/bash
+            set -euo pipefail
+            umask 077
+            export AWS_DEFAULT_REGION=${AWS::Region}
+            meta=http://169.254.169.254/latest
+            token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' "$meta/api/token")
+            id=$(curl -fsS -H "X-aws-ec2-metadata-token: $token" "$meta/meta-data/instance-id")
+            volume=${Fence}
+            serial=$(tr -d '-' <<<"$volume")
+            disk=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$serial
+            if ! test -b "$disk"; then
+              aws ec2 attach-volume --volume-id "$volume" --instance-id "$id" --device /dev/sdf
+              for i in {1..60}; do test -b "$disk" && break; sleep 1; done
+            fi
+            test -b "$disk"
+            mkdir -p /srv/convex
+            if ! mountpoint -q /srv/convex; then
+              if ! blkid "$disk"; then mkfs.ext4 "$disk"; fi
+              mount -t ext4 "$disk" /srv/convex
+            fi
+            findmnt -n --mountpoint /srv/convex --source "$(readlink -f "$disk")"
+            # Credentials exist only on tmpfs, never in Docker's saved environment.
+            mkdir -p /run/convex
+            secret() { aws secretsmanager get-secret-value --secret-id "$1" --query SecretString --output text; }
+            password=$(secret '${DatabasePassword}')
+            identity=$(secret '${InstanceSecret}')
+            [[ $identity =~ ^[0-9a-f]{64}$ && $password =~ ^[a-zA-Z0-9]{48}$ ]]
+            printf 'export INSTANCE_SECRET=%s\n' "$identity" >/run/convex/env
+            printf 'export POSTGRES_URL=postgresql://convex:%s@${Database.Endpoint.Address}:5432\n' "$password" >>/run/convex/env
+            unset password identity
+            docker run -d --rm --name convex --network host --log-driver none \
+              --ulimit core=0 --tmpfs /credentials -e CREDENTIALS_DIR=/credentials \
+              -v /run/convex/env:/run/secrets:ro -v /srv/convex:/convex/data \
+              -v /etc/rds.pem:/etc/rds.pem:ro -e PG_CA_FILE=/etc/rds.pem \
+              -e INSTANCE_NAME=convex-self-hosted -e DISABLE_BEACON=1 -e REDACT_LOGS_TO_CLIENT=1 \
+              -e CONVEX_CLOUD_ORIGIN=https://${CloudDomain} -e CONVEX_SITE_ORIGIN=https://${SiteDomain} \
+              -e AWS_REGION=${AWS::Region} \
+              -e S3_STORAGE_EXPORTS_BUCKET=${Exports} -e S3_STORAGE_SNAPSHOT_IMPORTS_BUCKET=${Imports} \
+              -e S3_STORAGE_MODULES_BUCKET=${Modules} -e S3_STORAGE_FILES_BUCKET=${Files} \
+              -e S3_STORAGE_SEARCH_BUCKET=${Search} \
+              --entrypoint bash ghcr.io/convex/convex-backend@sha256:2b4141b902e6557e4f238f0dd40d2cd5ab77f5094995d4d0339570a186549bf4 \
+              -ec 'source /run/secrets; exec ./run_backend.sh --interface 127.0.0.1'
+            rm /run/convex/env
+            curl -fsS --retry 60 --retry-connrefused --retry-delay 2 http://127.0.0.1:3210/version
+            # Do not rotate the admin key on reboot. No secret in command arguments.
+            current=$(aws secretsmanager describe-secret --secret-id '${AdminKey}' --query VersionIdsToStages --output json)
+            if [[ $current != *AWSCURRENT* ]]; then
+              key=$(docker exec convex ./generate_admin_key.sh)
+              [[ $key == convex-self-hosted\|* ]]
+              printf %s "$key" | aws secretsmanager put-secret-value --secret-id '${AdminKey}' --secret-string file:///dev/stdin
+              unset key
+            fi
+            docker run -d --rm --name envoy --network host --log-driver none \
+              -v /etc/envoy.yaml:/etc/envoy/envoy.yaml:ro \
+              envoyproxy/envoy@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+            while test "$(docker inspect -f '{{.State.Running}}' convex envoy)" = $'true\ntrue'; do
+              sleep 5
+              test -b "$disk"
+              mountpoint -q /srv/convex
+            done
+            RUN
+            chmod 700 /usr/local/sbin/run-convex
+            cat >/etc/systemd/system/convex.service <<'UNIT'
+            [Unit]
+            Requires=docker.service
+            After=docker.service network-online.target
+            [Service]
+            ExecStart=/usr/local/sbin/run-convex
+            ExecStop=-/usr/bin/docker stop -t 45 envoy convex
+            ExecStopPost=-/usr/bin/docker rm -f envoy convex
+            Restart=always
+            RestartSec=10
+            StandardOutput=null
+            StandardError=null
+            [Install]
+            WantedBy=multi-user.target
+            UNIT
+            systemctl daemon-reload
+            systemctl enable --now convex
+            curl -fsS --retry 150 --retry-connrefused --retry-delay 4 \
+              -H 'Host: ${CloudDomain}' http://127.0.0.1:8080/version -o /dev/null
+            token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
+            id=$(curl -fsS -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/instance-id)
+            aws cloudformation signal-resource --stack-name '${AWS::StackId}' --logical-resource-id Runtime --unique-id "$id" --status SUCCESS
+  Runtime:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: Listener
+    CreationPolicy:
+      ResourceSignal: {Count: 1, Timeout: PT20M}
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 0
+        MaxBatchSize: 1
+        PauseTime: PT20M
+        WaitOnResourceSignals: true
+    Properties:
+      MinSize: '1'
+      MaxSize: '1'
+      DesiredCapacity: '1'
+      VPCZoneIdentifier: [!Select [0, !Ref PrivateSubnetIds]]
+      LaunchTemplate:
+        LaunchTemplateId: !Ref Launch
+        Version: !GetAtt Launch.LatestVersionNumber
+      Tags:
+        - {Key: m2sh, Value: !Ref AWS::StackId, PropagateAtLaunch: true}
+      TargetGroupARNs: [!Ref Targets]
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 900
+
+Outputs:
+  CloudURL:
+    Value: !Sub 'https://${CloudDomain}'
+  SiteURL:
+    Value: !Sub 'https://${SiteDomain}'
+  AdminKeySecretArn:
+    Value: !Ref AdminKey
+  RevisionParameter:
+    Value: !Ref Revision

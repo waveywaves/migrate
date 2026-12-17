@@ -6,7 +6,7 @@
   <!-- readme-gen:end:badges -->
 </div>
 
-`m2sh` copies documents and stored files between Convex deployments using a native snapshot. Your app keeps using Convex. The destination is a **Convex backend URL**, not a PostgreSQL connection string.
+`m2sh` can run your Convex app on AWS or Google Cloud and, separately, copy documents and stored files from an existing deployment. Your app keeps using Convex. The migration destination is a **Convex backend URL**, not a PostgreSQL connection string.
 
 <!-- readme-gen:start:architecture -->
 ```mermaid
@@ -19,6 +19,10 @@ flowchart LR
 <!-- readme-gen:end:architecture -->
 
 ## Quickstart
+
+**Need a destination first?** Use `m2sh convex up` to provision a stage and deploy the app, or `m2sh convex status` to check it. See [Run Convex on Google Cloud or AWS](docs/run-a-stage.md) for the required credentials, cost-bearing resources, and first-run checks. Neither command imports data or switches clients.
+
+**Using Convex Auth?** [Configure Google sign-in](docs/auth.md) with `m2sh convex auth configure`. You can reuse a Google web client during cutover or supply a separate rehearsal client. `m2sh convex status --auth` checks the destination's issuer and signing keys.
 
 Use this path for a **whole-deployment copy into empty destination tables**. If you want to move one tenant while the rest stay on Cloud, start with the [tenant cutover guide](docs/tenant-cutover.md) **instead**.
 
@@ -50,7 +54,7 @@ Without `--apply`, the command prints `plan only` and makes **no connections**. 
 | `MIGRATE_SOURCE_KEY` | Deployment key for the specific Convex Cloud source, not a project-wide or preview-creation key |
 | `MIGRATE_TARGET_KEY` | Admin key for the self-hosted Convex destination |
 
-On AWS, Convex runs on EC2 and connects to RDS PostgreSQL. Provision those first: `m2sh` does not create EC2 or RDS instances.
+On AWS, the stage runs Convex on EC2 with RDS PostgreSQL and S3. On Google Cloud, it runs on Compute Engine with Cloud SQL PostgreSQL and a persistent disk. The snapshot command itself does not provision either destination.
 
 ### 3. Copy and verify
 
@@ -73,6 +77,7 @@ Point a **test client** at the destination. Read a known document by its origina
 | Move one tenant and know which backend may accept writes | [Tenant preparation, cutover, and status](docs/tenant-cutover.md) · [Recovery](docs/tenant-cutover.md#recovery) |
 | Put one HTTP/WebSocket endpoint in front of two deployments | [Envoy routing, metrics, and weight rollback](docs/envoy.md) |
 | Rehearse locally with LocalStack or MiniStack, without an AWS account | [Local destinations](docs/storage.md#local-destinations) |
+| Copy files held outside Convex from Cloudflare R2 to Google Cloud Storage | [Plan, migrate, and verify R2 objects](docs/storage.md#cloudflare-r2-to-google-cloud-storage) |
 | Copy only files from an existing ZIP to an AWS S3 bucket | [File-only migration](docs/storage.md#file-only-migration-to-aws-s3) |
 
 For a credential-free end-to-end check with synthetic data, build the binary above and run `python3 tests/convex_postgres_smoke.py` with local Docker, Node.js, and npm installed. It tests a real Convex export and import, then checks that a destination mutation survives a backend restart.

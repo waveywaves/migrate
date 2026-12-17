@@ -32,16 +32,36 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "usage: m2sh convex --from SOURCE_URL --to localstack|ministack|SELF_HOSTED_URL [--apply]\n   or: m2sh convex --from SOURCE_URL --to TARGET --tenant ID --phase prepare|cutover|status [--apply]\n   or: m2sh convex proxy --from SOURCE_URL --to TARGET [--target-percent 5]\n   or: m2sh convex [--apply | --verify-only] [--infra infra/aws] snapshot.zip"
+	const usage = `usage: m2sh convex up (--aws-profile PROFILE | --gcp-project PROJECT --region REGION) --stage STAGE --app DIR
+   or: m2sh convex auth configure (--aws-profile PROFILE | --gcp-project PROJECT --region REGION) --stage STAGE --provider google [--apply]
+   or: m2sh convex status (--aws-profile PROFILE | --gcp-project PROJECT --region REGION) --stage STAGE [--auth]
+   or: m2sh convex --from SOURCE_URL --to localstack|ministack|SELF_HOSTED_URL [--apply]
+   or: m2sh convex --from SOURCE_URL --to TARGET --tenant ID --phase prepare|cutover|status [--apply]
+   or: m2sh convex proxy --from SOURCE_URL --to TARGET [--target-percent 5]
+   or: m2sh convex [--apply | --verify-only] [--infra infra/aws] snapshot.zip
+   or: m2sh storage migrate --from r2 --to gcs --stage STAGE [--apply]
+   or: m2sh storage verify --stage STAGE`
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Println(usage)
 		return nil
+	}
+	if len(args) > 0 && args[0] == "storage" {
+		return runStorage(args[1:])
 	}
 	if len(args) == 0 || args[0] != "convex" {
 		return errors.New(usage)
 	}
 	if len(args) > 1 && args[1] == "proxy" {
 		return runProxy(args[2:])
+	}
+	if len(args) > 1 && args[1] == "auth" {
+		if len(args) < 3 || args[2] != "configure" {
+			return errors.New("usage: m2sh convex auth configure --help")
+		}
+		return runStage("auth configure", args[3:])
+	}
+	if len(args) > 1 && (args[1] == "up" || args[1] == "status") {
+		return runStage(args[1], args[2:])
 	}
 	fs := flag.NewFlagSet("convex", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, usage); fs.PrintDefaults() }
